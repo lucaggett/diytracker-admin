@@ -1,4 +1,8 @@
-"""Genre-string normalization. Event.genre is a free-text, comma-joined
+"""Genre-string normalization.
+
+Moved here from the app's services/genre_dedup.py — nothing on the website ever
+imported it, so it left with the tool rather than being vendored.
+ Event.genre is a free-text, comma-joined
 string rather than a separate table (see models.py), so the same genre can
 end up stored under slightly different spellings (e.g. "Post-punk" vs
 "post punk" vs "Post-Punk"). This groups those spellings by a

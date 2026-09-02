@@ -1,3 +1,9 @@
+"""Event deduplication: pairing same-day near-duplicates and merging them.
+
+Moved here from the app's services/event_dedup.py — nothing on the website
+ever imported it, so it left with the tool rather than being vendored.
+"""
+
 from diytracker_admin.vendor.models import db, EventDailyViews, ScrapedEvent
 from diytracker_admin.vendor.venue import normalize_name
 

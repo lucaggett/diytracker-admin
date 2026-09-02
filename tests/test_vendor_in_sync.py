@@ -47,21 +47,3 @@ def test_models_are_a_verbatim_copy():
         "diytracker/models.py. Re-copy it (only the parent_genres import may "
         "differ) rather than reconciling by hand."
     )
-
-
-@pytest.mark.parametrize(
-    "ours, theirs",
-    [
-        ("event_dedup", "services/event_dedup.py"),
-        ("genre_dedup", "services/genre_dedup.py"),
-    ],
-)
-def test_wholesale_copies_match_apart_from_imports(ours, theirs):
-    """These two services are admin-only, so they were taken whole."""
-    import importlib
-
-    module = importlib.import_module(f"diytracker_admin.vendor.{ours}")
-    mine = open(module.__file__).read()
-    mine = mine.replace("diytracker_admin.vendor.models", "diytracker.models")
-    mine = mine.replace("diytracker_admin.vendor.venue", "diytracker.services.venue")
-    assert mine == (APP_PACKAGE / theirs).read_text()

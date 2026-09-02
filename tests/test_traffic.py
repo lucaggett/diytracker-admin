@@ -48,8 +48,17 @@ def no_rdns(monkeypatch):
 
 
 def browse(ip, minutes_apart=7, n=4, first_path="/"):
-    """A believable human session: home page then a few event pages."""
+    """A believable human session: home page then a few event pages.
+
+    Anchored inside one calendar day. The day buckets are keyed by date, so a
+    session that straddles midnight splits one visitor across two days — which
+    made every test asserting a visitor count fail for the first half-hour of
+    each day, on the clock rather than on the code.
+    """
     now = datetime.now()
+    span = timedelta(minutes=minutes_apart * n)
+    if (now - span).date() != now.date():
+        now = now.replace(hour=0, minute=0, second=0, microsecond=0) + span
     lines = [nginx_line(ip, now - timedelta(minutes=minutes_apart * n), first_path)]
     for i in range(n - 1):
         lines.append(

@@ -9,13 +9,13 @@ web has no equivalent for.
 from dataclasses import dataclass, field
 
 from diytracker_admin.cache import bust_cache
-from diytracker_admin.vendor.event_dedup import (
+from diytracker_admin.event_dedup import (
     find_event_dedup_candidates,
     merge_events,
     select_survivor,
 )
 from diytracker_admin.vendor.events import upcoming_filter
-from diytracker_admin.vendor.genre_dedup import (
+from diytracker_admin.genre_dedup import (
     find_genre_dedup_groups,
     merge_genre_tokens,
     pick_canonical,

@@ -96,6 +96,9 @@ diytracker_admin/
   venues.py events.py    the TUI can render them however they like. Callers provide
   traffic.py stats.py    the app context.
   rdns.py db_tools.py
+  event_dedup.py         The matching rules behind the dedup screens. Moved out of the
+  genre_dedup.py         app's services/ rather than vendored — nothing on the website
+                         imported them.
 
   tui/                   Textual screens, one per menu entry. No logic lives here.
 
