@@ -1,0 +1,52 @@
+[project]
+name = "diytracker-admin"
+version = "0.1.0"
+description = "Terminal admin tool for a deployed diytracker instance"
+requires-python = ">=3.10"
+dependencies = [
+    # The app's models are vendored (see diytracker_admin/vendor/), and they
+    # are Flask-SQLAlchemy models — so Flask is here to bind a session, not to
+    # serve anything. Nothing in this repo imports the diytracker package.
+    "flask>=3.0",
+    "flask-sqlalchemy>=3.1",
+    "sqlalchemy>=2.0",
+    "werkzeug>=3.0",
+    "python-dotenv>=1.2.3",
+    "python-dateutil>=2.9",
+    "textual>=1.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = [
+    "ignore::DeprecationWarning",
+    "ignore::sqlalchemy.exc.LegacyAPIWarning",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+    "pytest-cov>=7.0.0",
+    "ruff>=0.16.4",
+]
+
+[tool.coverage.run]
+source = ["diytracker_admin"]
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+# Ruff's documented default set, stated explicitly: recent 0.16.x resolve a
+# much wider set when `select` is absent, which makes "does lint pass?" depend
+# on the ruff you happen to have rather than on the code.
+select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# Vendored verbatim from the app — reformatting it here would defeat the
+# line-for-line diff that tests/test_vendor_in_sync.py relies on.
+"diytracker_admin/vendor/models.py" = ["E402", "F401", "E501"]

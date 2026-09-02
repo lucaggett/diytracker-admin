@@ -1,0 +1,13 @@
+/.venv/
+/.idea/
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+backups/
+venv/
+CLAUDE.md
+.claude
