@@ -4,27 +4,6 @@ Terminal admin tool for a deployed [diytracker](https://github.com/lucaggett/diy
 instance: users and invites, label management, venue/event/genre deduplication,
 traffic analysis, the audit log, database maintenance and log tailing.
 
-It used to live inside the app repo as `diytracker/admin/`, where roughly a
-third of the application package was tooling that the website never imported.
-
-## What it talks to
-
-The app's SQLite database and its nginx access logs. Nothing else — this repo
-does not import `diytracker`, and does not need it installed.
-
-That is possible because the tool never actually needed the *application*. The
-old `load_app()` called the app factory, which built Compress, CSRF, ProxyFix,
-flask-caching, flask-limiter, the abuse guard, the scrape detector, Babel,
-security headers and all six blueprints, in order to end up with a bound
-`db.session`. Here that is ten lines in `diytracker_admin/core.py`.
-
-What it does need is the ORM model definitions, because raw SQL would silently
-skip three behaviours: the `before_insert`/`before_update` hook that derives
-`Event.parent_genres`, `onupdate=utcnow` on the audit columns, and the foreign
-key cascades. So `models.py` is **vendored** — copied verbatim into
-`diytracker_admin/vendor/`. See [`vendor/__init__.py`](diytracker_admin/vendor/__init__.py)
-for the rules that keeps honest.
-
 ## Setup
 
 ```bash
