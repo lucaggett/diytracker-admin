@@ -31,7 +31,7 @@ INVITE_MESSAGES = {
             "You've been invited to diytracker.ch\n\n"
             "Set your password using this link (valid for 7 days):\n"
             "https://diytracker.ch/set-password/{token}\n\n"
-            "If you have any questions, contact Luc at luc@aggett.com or reply to this email\n\n"
+            "If you have any questions, contact us at info@diytracker.ch or reply to this email\n\n"
             "See you at a show!"
         ),
     },
@@ -43,7 +43,7 @@ INVITE_MESSAGES = {
             "concerts et événements DIY en Suisse.\n\n"
             "Définis ton mot de passe via ce lien (valable 7 jours) :\n"
             "https://diytracker.ch/set-password/{token}\n\n"
-            "Pour toute question, écris à Luc : luc@aggett.com\n\n"
+            "Pour toute question, écris-nous : info@diytracker.ch\n\n"
             "À bientôt aux concerts !"
         ),
     },
