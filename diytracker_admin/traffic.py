@@ -24,7 +24,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import func
 
-from diytracker_admin.core import ACCESS_LOG, AdminError, require_schema
+from diytracker_admin.core import ACCESS_LOG, MIGRATE_HINT, AdminError, require_schema
 from diytracker_admin.rdns import resolve_many
 from diytracker_admin.vendor.models import Event, EventDailyViews, ScrapeSuspect, db
 from diytracker_admin.vendor.logs import (
@@ -133,7 +133,7 @@ _BROWSER_PATTERNS = (
     ("Safari", re.compile(r"Safari/")),
 )
 
-_SCHEMA_HINT = "Run the release's one-shot migration script first."
+_SCHEMA_HINT = MIGRATE_HINT
 
 _SPARK_CHARS = " ▁▂▃▄▅▆▇█"
 _SPARK_DAYS = 30  # trend column width cap
@@ -973,7 +973,7 @@ def events(timeframe="30d", limit=25):
     if not ranked:
         raise AdminError(
             "No recorded event views in this window (EventDailyViews is "
-            "filled by the analytics scheduler in production)."
+            "filled by the app's `stats` job in production)."
         )
 
     ids = [row.event_id for row in ranked]
@@ -1016,7 +1016,7 @@ def events(timeframe="30d", limit=25):
                 sparkline=_spark(series),
                 venue=venue,
                 status=event.status if event else "",
-                genre=event.genre or "" if event else "",
+                genre=event.genre_names if event else "",
                 submitter=event.submitter.email if event and event.submitter else "",
                 recent_days=recent,
             )

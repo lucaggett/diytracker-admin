@@ -11,3 +11,4 @@ backups/
 venv/
 CLAUDE.md
 .claude
+/diytracker-vendor/

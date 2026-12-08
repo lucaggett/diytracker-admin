@@ -657,62 +657,6 @@ class EventDedupScreen(DedupScreen):
             self.action_review()
 
 
-class GenreDedupScreen(DedupScreen):
-    plan = None
-
-    def controls(self):
-        yield Button("Scan", id="scan", variant="primary")
-        yield Button("Apply", id="apply", disabled=True)
-
-    def on_mount(self):
-        self.sub_title = "Genre dedup"
-
-    @work(exclusive=True)
-    async def action_scan(self):
-        self.busy(True)
-        self.plan = await self.run_db(events.scan_genre_dups)
-        plan = self.plan
-        self.log_line(f"Database: {plan.db_name} · {plan.n_events} event(s) scanned.")
-        if not plan.groups:
-            self.log_line("No duplicate genre spellings found.")
-        else:
-            self.log_line(f"{len(plan.groups)} genre(s) with inconsistent spelling:")
-            for variants, canonical in plan.groups:
-                self.log_line(f"    {variants} -> {canonical!r}")
-        self.log_line()
-        self.busy(False)
-        self.query_one("#apply", Button).disabled = not plan.mapping
-
-    @work
-    async def action_apply(self):
-        if not self.plan or not self.plan.mapping:
-            return
-        confirmed = await self.app.push_screen_wait(
-            ConfirmModal(
-                f"Normalize {len(self.plan.mapping)} genre spelling(s)?",
-                yes_label="Apply",
-            )
-        )
-        if not confirmed:
-            return
-        self.busy(True)
-        changed = await self.run_db(events.apply_genre_merge, self.plan.mapping)
-        self.log_line(f"Done: {changed} event(s) updated.")
-        self.log_line()
-        self.busy(False)
-        self.plan = None
-        self.query_one("#apply", Button).disabled = True
-
-    def on_button_pressed(self, event: Button.Pressed):
-        if event.button.id == "scan":
-            self.action_scan()
-        elif event.button.id == "apply":
-            self.action_apply()
-
-
-# ── stats ─────────────────────────────────────────────────────────────────────
-
-
 class StatsScreen(AdminScreen):
     BINDINGS = AdminScreen.BINDINGS + [
         Binding("t", "cycle_timeframe", "Timeframe"),

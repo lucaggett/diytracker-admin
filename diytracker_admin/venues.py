@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import func
 
 from diytracker_admin.cache import bust_cache
-from diytracker_admin.core import AdminError, require_schema
+from diytracker_admin.core import MIGRATE_HINT, AdminError, require_schema
 from diytracker_admin.vendor.models import Event, Venue, VenueAccessibility, db
 from diytracker_admin.vendor.venue import (
     find_dedup_candidates,
@@ -93,15 +93,12 @@ def _event_counts():
 
 
 def _check_schema():
-    # create_all() only creates missing tables — it never adds columns to
-    # existing ones. On a DB that predates newer model fields the dedup
-    # queries would die mid-run with OperationalError, so refuse to start.
+    # On a DB that predates newer model fields the dedup queries would die
+    # mid-run with OperationalError, so refuse to start.
     require_schema(
         db,
         (Venue, Event, VenueAccessibility),
-        "Add the missing column(s) with a one-shot ALTER TABLE against "
-        "instance/events.db, then rerun dedup — this project has no Alembic "
-        "and keeps no migrations directory between releases (see CLAUDE.md).",
+        MIGRATE_HINT,
     )
 
 

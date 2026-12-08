@@ -3,7 +3,6 @@ contract. The TUI itself is exercised only as an import smoke test."""
 
 import pytest
 
-from diytracker_admin import events as admin_events
 from diytracker_admin import invites, labels, users
 from diytracker_admin.core import AdminError
 from diytracker_admin.vendor.models import Event, Label, Submitter, db
@@ -37,10 +36,10 @@ class TestInvites:
         assert not fake_smtp.instances
 
     def test_missing_env_raises(self, monkeypatch):
-        from diytracker_admin.vendor.mail import MailNotConfigured
+        from diytracker_admin.vendor.mail import MailNotConfiguredError
 
         monkeypatch.delenv("EMAIL_SERVER", raising=False)
-        with pytest.raises(MailNotConfigured):
+        with pytest.raises(MailNotConfiguredError):
             invites.send_invite_email("new@example.com", "tok123", "en")
 
     def test_every_language_has_token_placeholder(self):
@@ -100,22 +99,6 @@ class TestUsers:
         make_user(email="gone@example.com")
         users.delete_user("gone@example.com")
         assert Submitter.query.filter_by(email="gone@example.com").first() is None
-
-
-class TestEvents:
-    """Only dedup: listing, status and deletion are the web admin's job now."""
-
-    def test_genre_dedup_round_trip(self, app, make_event, make_venue):
-        venue = make_venue()
-        make_event(name="Show A", venue=venue, genre="punk")
-        make_event(name="Show B", venue=venue, genre="Punk")
-        plan = admin_events.scan_genre_dups()
-        assert plan.mapping  # one spelling maps onto the canonical one
-        changed = admin_events.apply_genre_merge(plan.mapping)
-        assert changed >= 1
-        genres = {e.genre for e in Event.query.all()}
-        assert len(genres) == 1
-        assert admin_events.scan_genre_dups().mapping == {}
 
 
 class TestLabels:

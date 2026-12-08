@@ -25,6 +25,14 @@ from diytracker_admin.paths import (  # noqa: F401
 )
 
 
+# What to do when the live database is behind the models: the app owns the
+# schema, and its migrations are applied from its own checkout.
+MIGRATE_HINT = (
+    "Migrate the database from the app checkout first — deploy.sh does this: "
+    "`uv run flask --app diytracker.app:create_app db upgrade`."
+)
+
+
 class AdminError(Exception):
     """A user-facing failure (unknown user, schema drift, missing file).
 
@@ -101,7 +109,7 @@ def check_vendored_schema(app, db):
     """Fail fast when the vendored models no longer match the live database.
 
     Vendoring buys independence from the app at the cost of a copy that can go
-    stale, and there is no Alembic here to catch that. Running the check once
+    stale, and the app's Alembic migrations can't see this copy. Running the check once
     at startup turns "a write blows up halfway through a merge" into "the tool
     refuses to open", which is the difference between confusing and safe.
     """
@@ -109,9 +117,7 @@ def check_vendored_schema(app, db):
         require_schema(
             db,
             all_models(db),
-            "The vendored models are ahead of this database. Re-copy "
-            "diytracker/models.py into diytracker_admin/vendor/, or run the "
-            "release's one-shot migration on the server first.",
+            "The vendored models are ahead of this database. " + MIGRATE_HINT,
         )
 
 

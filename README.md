@@ -1,7 +1,7 @@
 # diytracker-admin
 
 Terminal admin tool for a deployed [diytracker](https://github.com/lucaggett/diytracker)
-instance: users and invites, label management, venue/event/genre deduplication,
+instance: users and invites, label management, venue and event deduplication,
 traffic analysis, the audit log, database maintenance and log tailing.
 
 ## Setup
@@ -55,10 +55,17 @@ language per invite (the TUI asks).
 
 ## What is deliberately not here
 
-Event and venue editing, and the flagged-duplicate queue. The web admin already
-serves all three — `/edit_event/<id>`, `/edit_venue/<id>`, `/queue/duplicates` —
-and a second implementation of the same write is a second thing to get wrong.
-The scrape trigger is gone too; the site's own scheduler owns it.
+Event and venue editing, the flagged-duplicate queue, and genre merging. The
+web admin already serves all four — `/edit_event/<id>`, `/edit_venue/<id>`,
+`/queue/duplicates`, `/genres` — and a second implementation of the same write
+is a second thing to get wrong. Genres are rows linked through `event_genre`
+since migration 0004, so a misspelt genre is fixed by merging it there.
+The scrape trigger is gone too: scrapes, stats and the suspect report run as
+the app's `flask` jobs on systemd timers (`diytracker-job@*.timer`).
+
+Schema changes are the app's too. Its Alembic migrations run on deploy
+(`flask db upgrade`); this tool only checks that the database has caught up
+with its copy of the models, and refuses to open it otherwise.
 
 ## Layout
 
@@ -75,9 +82,9 @@ diytracker_admin/
   venues.py events.py    the TUI can render them however they like. Callers provide
   traffic.py stats.py    the app context.
   rdns.py db_tools.py
-  event_dedup.py         The matching rules behind the dedup screens. Moved out of the
-  genre_dedup.py         app's services/ rather than vendored — nothing on the website
-                         imported them.
+  event_dedup.py         The matching rules behind the event dedup screen. Moved out
+                         of the app's services/ rather than vendored — nothing on
+                         the website imported it.
 
   tui/                   Textual screens, one per menu entry. No logic lives here.
 

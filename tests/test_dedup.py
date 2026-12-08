@@ -12,7 +12,7 @@ import pytest
 from diytracker_admin import events as admin_events
 from diytracker_admin import venues
 from diytracker_admin.core import AdminError
-from diytracker_admin.vendor.models import Event, Venue, db
+from diytracker_admin.vendor.models import Event, EventGenre, Venue, db
 
 
 def _prime_cache(cache_dir):
@@ -39,7 +39,7 @@ class TestVenueDedup:
         self, app, cache_dir, make_venue, make_event
     ):
         survivor = make_venue(name="Rote Fabrik", city="Zürich", canton="ZH")
-        loser = make_venue(name="Rote Fabrik", city="", canton="", plz="8005")
+        loser = make_venue(name="Rote Fabrik", city="", canton=None, plz="8005")
         event = make_event(venue=loser)
         assert _prime_cache(cache_dir)
 
@@ -99,22 +99,35 @@ class TestEventDedup:
         assert db.session.get(Event, thin.id) is None
         assert list(cache_dir.iterdir()) == [], "merge left the page cache stale"
 
+    def test_merge_pair_counts_genres_and_drops_the_losers_links(
+        self, app, make_venue, make_event
+    ):
+        venue = make_venue()
+        bare = make_event(name="Noise Night At The Fabrik", venue=venue, genre="")
+        tagged = make_event(
+            name="Noise Night At Fabrik", venue=venue, genre="Noise, Punk"
+        )
+
+        survivor, _ = admin_events.merge_event_pair(bare.id, tagged.id)
+
+        # Having genres is what makes the newer row the richer one.
+        assert survivor.id == tagged.id
+        assert db.session.get(Event, tagged.id).genre_names == "Noise, Punk"
+
+        # A loser that had genres loses its event_genre links with it.
+        tagged_bare = make_event(
+            name="Noise Night At Fabrik Again", venue=venue, genre="Punk"
+        )
+        richer = make_event(
+            name="Noise Night At Fabrik Again",
+            venue=venue,
+            genre="Noise",
+            description="full listing",
+        )
+        admin_events.merge_event_pair(tagged_bare.id, richer.id)
+        assert EventGenre.query.filter_by(event_id=tagged_bare.id).count() == 0
+        assert db.session.get(Event, richer.id).genre_names == "Noise"
+
     def test_merge_pair_returns_none_when_one_side_is_gone(self, app, make_event):
         event = make_event()
         assert admin_events.merge_event_pair(event.id, 424242) is None
-
-
-class TestGenreDedup:
-    def test_round_trip_busts_the_cache(self, app, cache_dir, make_venue, make_event):
-        venue = make_venue()
-        make_event(name="Show A", venue=venue, genre="punk")
-        make_event(name="Show B", venue=venue, genre="Punk")
-        assert _prime_cache(cache_dir)
-
-        plan = admin_events.scan_genre_dups()
-        assert plan.mapping
-        assert admin_events.apply_genre_merge(plan.mapping) >= 1
-
-        assert len({e.genre for e in Event.query.all()}) == 1
-        assert admin_events.scan_genre_dups().mapping == {}
-        assert list(cache_dir.iterdir()) == []

@@ -6,7 +6,8 @@ from diytracker_admin.vendor.seo import slugify
 
 def unique_slug(name, exclude_id=None):
     """Slug for *name* that is unique among labels, suffixing -2/-3/... on
-    collision. `exclude_id` skips the label being renamed."""
+    collision. `exclude_id` skips the label being renamed.
+    """
     base = slugify(name) or "label"
     slug = base
     counter = 2

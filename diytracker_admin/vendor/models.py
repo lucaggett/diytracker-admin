@@ -1,16 +1,31 @@
 import secrets
 import sqlite3
+import uuid
 from datetime import datetime, timedelta, timezone
 
 from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy import MetaData
 from sqlalchemy import event as sa_event
 from sqlalchemy.engine import Engine
-from werkzeug.security import generate_password_hash, check_password_hash
-import uuid
+from werkzeug.security import check_password_hash, generate_password_hash
 
-from diytracker_admin.vendor.utils import parent_genres as _compute_parent_genres
+from diytracker_admin.vendor.utils import ALLOWED_VENUE_CANTONS
 
-db = SQLAlchemy()
+# Named constraints, so Alembic migrations can refer to them (SQLite can only
+# drop or change a constraint by rebuilding the table, which needs its name).
+# The ix_ pattern is SQLAlchemy's default and matches the existing indexes.
+# No "uq" entry: the existing UNIQUE(...) clauses are unnamed, and SQLite
+# reflects them without a name, so named ones in the models would look like
+# new constraints to every autogenerate. A new unique belongs in a named
+# unique Index, as Submitter and ScrapedEvent do.
+NAMING_CONVENTION = {
+    "ix": "ix_%(column_0_label)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
+db = SQLAlchemy(metadata=MetaData(naming_convention=NAMING_CONVENTION))
 
 
 def utcnow():
@@ -42,20 +57,17 @@ def _sqlite_pragmas(dbapi_connection, _connection_record):
 
 class Event(db.Model):
     id = db.Column(db.Integer, primary_key=True)
-    event_hash = db.Column(db.String(100), nullable=False, unique=True)
+    # Duplicates are found by services.ingest_dedup.find_calendar_duplicates;
+    # the stored event_hash it replaced was dropped in migration 0002.
     name = db.Column(db.String(100), nullable=False)
-    date = db.Column(db.DateTime, nullable=False)
-    # Add a foreign key to the Venue model
-    venue_id = db.Column(db.Integer, db.ForeignKey("venue.id"), nullable=False)
+    date = db.Column(db.DateTime, nullable=False, index=True)
+    venue_id = db.Column(
+        db.Integer, db.ForeignKey("venue.id"), nullable=False, index=True
+    )
     venue = db.relationship("Venue", backref=db.backref("events", lazy=True))
     ticket_price = db.Column(db.String(50), nullable=False)
     ticket_link = db.Column(db.String(200), nullable=True)
     doors = db.Column(db.Time, nullable=False)  # Storing door time as 24-hour format
-    genre = db.Column(db.String(100), nullable=True)
-    # Comma-joined parent genres derived from `genre`, with leading and
-    # trailing commas as sentinels (e.g. ',Metal,Hardcore,'). Auto-synced via
-    # the before_insert/before_update hook below; never set this column directly.
-    parent_genres = db.Column(db.String(200), nullable=True, index=True)
     end_date = db.Column(db.Date, nullable=True)
     is_festival = db.Column(db.Boolean, nullable=False, default=False)
     acts = db.Column(db.Text, nullable=True)
@@ -71,14 +83,59 @@ class Event(db.Model):
     # scheduled/cancelled/postponed — drives schema.org eventStatus and the
     # visible badge on the event page.
     status = db.Column(db.String(20), nullable=False, default="scheduled")
-    # Nullable: SQLite can't ALTER TABLE ADD COLUMN with a non-constant NOT
-    # NULL default, so rows predating the column were backfilled from
-    # updated_at by a one-shot script at the time.
-    created_at = db.Column(db.DateTime, nullable=True, default=utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
     updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+    # The event's genres, in the order they were given. Set them with
+    # genre_catalog.set_event_genres(); read them through the properties below.
+    genre_links = db.relationship(
+        "EventGenre",
+        order_by="EventGenre.position",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+        back_populates="event",
+    )
+
+    @property
+    def genres(self):
+        return [link.genre for link in self.genre_links]
+
+    @property
+    def genre_names(self):
+        """The genres as display text: "Punk, Hardcore"."""
+        return ", ".join(link.genre.name for link in self.genre_links)
+
+    @property
+    def parent_genre_names(self):
+        """The parent genres, in the taxonomy's display order, "Other" last."""
+        # Lazy import: genre_catalog imports these models.
+        from diytracker.services.genre_catalog import parents_of
+
+        return parents_of(self.genres)
 
     def __repr__(self):
         return f"<Event {self.id}: {self.name} @ {self.date} added by {self.submitter}>"
+
+
+class EventGenre(db.Model):
+    """One genre of one event. Deleting the event deletes its links; a genre
+    still linked to events can't be deleted (merge it instead).
+    """
+
+    __tablename__ = "event_genre"
+
+    event_id = db.Column(
+        db.Integer, db.ForeignKey("event.id", ondelete="CASCADE"), primary_key=True
+    )
+    genre_id = db.Column(
+        db.Integer,
+        db.ForeignKey("genre.id", ondelete="RESTRICT"),
+        primary_key=True,
+        index=True,
+    )
+    position = db.Column(db.Integer, nullable=False)
+    event = db.relationship("Event", back_populates="genre_links")
+    genre = db.relationship("Genre", lazy="joined")
 
 
 class Venue(db.Model):
@@ -86,11 +143,25 @@ class Venue(db.Model):
     name = db.Column(db.String(200), nullable=False)
     address = db.Column(db.String(200), nullable=True)
     city = db.Column(db.String(100), nullable=False)
+    # A canton code, or NULL when unknown. Only Swiss cantons and LI: the
+    # calendar covers Switzerland, and venues elsewhere are refused at ingest
+    # and at venue creation (services/venue.py) as well as here.
     canton = db.Column(db.String(100), nullable=True)
     plz = db.Column(db.String(10), nullable=False)
     coords = db.Column(db.String(50), nullable=True)
-    accessibility_token = db.Column(db.String(64), nullable=True, unique=True)
+    accessibility_token = db.Column(
+        db.String(64), nullable=True, unique=True, index=True
+    )
     updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        db.CheckConstraint(
+            "canton IS NULL OR canton IN ("
+            + ", ".join(f"'{code}'" for code in sorted(ALLOWED_VENUE_CANTONS))
+            + ")",
+            name="canton",
+        ),
+    )
 
     def generate_accessibility_token(self):
         self.accessibility_token = secrets.token_urlsafe(32)
@@ -153,18 +224,24 @@ class VenueAccessibility(db.Model):
 
 class Submitter(db.Model):
     id = db.Column(db.Integer, primary_key=True)
-    email = db.Column(db.String(100), nullable=False, unique=True)
+    email = db.Column(db.String(100), nullable=False)
     submission_code = db.Column(db.String(100), unique=True, nullable=True)
     password_hash = db.Column(db.String(256), nullable=True)
     is_admin = db.Column(db.Boolean, nullable=False, default=False)
     is_promoter = db.Column(db.Boolean, nullable=False, default=False)
-    invite_token = db.Column(db.String(64), nullable=True, unique=True)
+    invite_token = db.Column(db.String(64), nullable=True)
     invite_token_expiry = db.Column(db.DateTime, nullable=True)
     # Opt-out email when an admin edits an event carrying one of the user's
-    # labels. Default on: the userbase is tiny and invited. server_default
-    # keeps existing rows valid without an Alembic migration.
+    # labels. Default on: the userbase is tiny and invited.
     notify_label_events = db.Column(
         db.Boolean, nullable=False, default=True, server_default=db.text("1")
+    )
+
+    # Unique indexes rather than UNIQUE constraints: that is how production
+    # has them, and an index can be added without rebuilding the table.
+    __table_args__ = (
+        db.Index("ux_submitter_email", "email", unique=True),
+        db.Index("ux_submitter_invite_token", "invite_token", unique=True),
     )
 
     def __init__(self, email, submission_code=None):
@@ -194,7 +271,8 @@ class Submitter(db.Model):
 
 class Label(db.Model):
     """A record label / collective owned by a promoter account. Events can
-    optionally carry a label; each label gets a public /label/<slug>/ page."""
+    optionally carry a label; each label gets a public /label/<slug>/ page.
+    """
 
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100), nullable=False, unique=True)
@@ -212,7 +290,7 @@ class Label(db.Model):
     contact_email = db.Column(db.String(200), nullable=True)
     promoter_id = db.Column(db.Integer, db.ForeignKey("submitter.id"), nullable=False)
     promoter = db.relationship("Submitter", backref=db.backref("labels", lazy=True))
-    created_at = db.Column(db.DateTime, nullable=True, default=utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
     updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
     def __repr__(self):
@@ -222,7 +300,8 @@ class Label(db.Model):
 class PageText(db.Model):
     """Admin-editable intro paragraph for a landing page, one row per locale.
     kind is 'canton' or 'genre'; key is the page slug (zuerich, metal, ...).
-    Lookup falls back to the default locale; no row means no paragraph."""
+    Lookup falls back to the default locale; no row means no paragraph.
+    """
 
     id = db.Column(db.Integer, primary_key=True)
     kind = db.Column(db.String(20), nullable=False)
@@ -240,11 +319,14 @@ class PageText(db.Model):
 
 
 class Genre(db.Model):
-    """One selectable genre in the event form's picker. Replaces the old
-    hardcoded list in forms.py: rows with added_by_id NULL are the curated
-    seed set (only admins may delete them); user-added rows may be deleted
-    by their creator or an admin. Event.genre stays a free-text string, so
-    deleting a row never touches existing events."""
+    """One genre in the catalog. Events link to it through event_genre.
+
+    Rows with added_by_id NULL are the curated seed set (only admins may
+    delete them); user-added rows may be deleted by their creator or an
+    admin, as long as no event uses them. Unlisted rows are genres that came
+    in with an event (a submission, a scrape, the 0004 migration) and haven't
+    been reviewed: events keep them, but the picker doesn't offer them.
+    """
 
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100), nullable=False, unique=True)
@@ -252,10 +334,56 @@ class Genre(db.Model):
     added_by = db.relationship(
         "Submitter", backref=db.backref("genres_added", lazy=True)
     )
+    listed = db.Column(db.Boolean, nullable=False, default=True, server_default="1")
+    # The parent genre this one files under on the calendar filter and the
+    # landing pages. NULL means unassigned: it resolves to "Other".
+    parent_id = db.Column(
+        db.Integer,
+        db.ForeignKey("parent_genre.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    parent = db.relationship(
+        "ParentGenre", backref=db.backref("genres", lazy=True, passive_deletes=True)
+    )
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
     def __repr__(self):
         return f"<Genre {self.id}: {self.name}>"
+
+
+class ParentGenre(db.Model):
+    """A top-level genre: a calendar filter tag and a /genre/<slug>/ landing
+    page. Admin-managed (add, rename, delete, reorder). "Other" is not a row:
+    it is the fixed fallback for tokens without an assigned parent.
+    """
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(50), nullable=False, unique=True)
+    slug = db.Column(db.String(60), nullable=False, unique=True)
+    position = db.Column(db.Integer, nullable=False, default=0)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    def __repr__(self):
+        return f"<ParentGenre {self.id}: {self.name}>"
+
+
+class GenreSlugRedirect(db.Model):
+    """A landing-page slug a parent genre used before a rename; the genre
+    page 301s it to the parent's current slug.
+    """
+
+    id = db.Column(db.Integer, primary_key=True)
+    slug = db.Column(db.String(60), nullable=False, unique=True)
+    parent_id = db.Column(
+        db.Integer,
+        db.ForeignKey("parent_genre.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    parent = db.relationship(
+        "ParentGenre",
+        backref=db.backref("old_slugs", lazy=True, passive_deletes=True),
+    )
 
 
 class ScrapedEvent(db.Model):
@@ -266,7 +394,7 @@ class ScrapedEvent(db.Model):
 
     # Scraped metadata
     source = db.Column(db.String(20), nullable=True)
-    url = db.Column(db.String(300), nullable=True, unique=True)
+    url = db.Column(db.String(300), nullable=True)
     title = db.Column(db.String(200), nullable=True)
     performers = db.Column(db.Text, nullable=True)
     styles = db.Column(db.String(200), nullable=True)
@@ -292,19 +420,16 @@ class ScrapedEvent(db.Model):
     submitter = db.Column(db.String(200), nullable=True)  # Who posted it at the source
 
     __table_args__ = (
-        db.UniqueConstraint(
-            "source", "source_id", name="ux_scraped_event_source_source_id"
+        db.Index("ux_scraped_event_url", "url", unique=True),
+        db.Index(
+            "ux_scraped_event_source_source_id", "source", "source_id", unique=True
         ),
     )
 
     # Resolution tracking. status is authoritative: 'pending' (in the queue),
     # 'published' (approved into an Event) or 'rejected' (removed without
-    # publishing, optionally with a reason). The legacy `approved` boolean
-    # conflated the last two (approved with no approved_event_id meant
-    # rejected). Nothing writes it any more — it is kept only so historic rows
-    # stay readable, and no code should start reading it again. approved_at is
-    # the resolution time for both outcomes (local clock, kept for
-    # consistency with existing rows).
+    # publishing, optionally with a reason). approved_at is the resolution
+    # time for both outcomes.
     STATUS_PENDING = "pending"
     STATUS_PUBLISHED = "published"
     STATUS_REJECTED = "rejected"
@@ -317,7 +442,9 @@ class ScrapedEvent(db.Model):
         index=True,
     )
     reject_reason = db.Column(db.String(300), nullable=True)
-    approved = db.Column(db.Boolean, nullable=False, default=False)
+    # When the row was resolved, either way (published or rejected). An audit
+    # column like created_at, so naive UTC from utcnow(); rows resolved before
+    # this was fixed hold local time.
     approved_at = db.Column(db.DateTime, nullable=True)
     approved_event_id = db.Column(db.Integer, db.ForeignKey("event.id"), nullable=True)
 
@@ -326,8 +453,6 @@ class ScrapedEvent(db.Model):
     # calendar or in the queue. Stays in the queue but is marked as a possible
     # duplicate so an admin looks twice before approving. review_reason holds a
     # human-readable summary of what it collided with, captured at ingest time.
-    # server_default keeps existing rows valid without an Alembic migration
-    # (schema comes from db.create_all()).
     needs_review = db.Column(
         db.Boolean, nullable=False, default=False, server_default=db.text("0")
     )
@@ -345,7 +470,8 @@ class ScrapedEvent(db.Model):
 class SkippedUrl(db.Model):
     """URLs the scraper fetched and rejected (non-concert petzi rows, invalid
     payloads). Without a record of these, every scrape run re-downloads the
-    same rejected pages; the scraper folds them into its known-URL set."""
+    same rejected pages; the scraper folds them into its known-URL set.
+    """
 
     id = db.Column(db.Integer, primary_key=True)
     url = db.Column(db.String(300), nullable=False, unique=True)
@@ -359,7 +485,8 @@ class SkippedUrl(db.Model):
 
 class ScrapeSuspect(db.Model):
     """IPs flagged by services/scrape_detection.py as likely scrapers.
-    Detection-only: rows are evidence for the admin view, nothing is blocked."""
+    Detection-only: rows are evidence for the admin view, nothing is blocked.
+    """
 
     id = db.Column(db.Integer, primary_key=True)
     ip = db.Column(db.String(45), nullable=False, unique=True)  # v6 max length
@@ -397,7 +524,8 @@ class EventDailyViews(db.Model):
     nginx access logs by services/event_views.py on the analytics schedule.
     event_id is deliberately not a foreign key: log lines may reference
     events that were deleted later, and rows must outlive the log window
-    (days that rotate out of the logs are never recomputed)."""
+    (days that rotate out of the logs are never recomputed).
+    """
 
     id = db.Column(db.Integer, primary_key=True)
     event_id = db.Column(db.Integer, nullable=False, index=True)
@@ -418,7 +546,8 @@ class ActionLog(db.Model):
     services/audit.py. target_id is deliberately not a foreign key: log
     rows must outlive the events, queue entries and labels they describe.
     actor is a snapshot (email, or "tui" for the admin tool) so the row
-    stays readable after the account is deleted."""
+    stays readable after the account is deleted.
+    """
 
     id = db.Column(db.Integer, primary_key=True)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)  # UTC
@@ -431,14 +560,3 @@ class ActionLog(db.Model):
 
     def __repr__(self):
         return f"<ActionLog {self.action} {self.target_type}={self.target_id} by {self.actor}>"
-
-
-def _format_parent_genres(genre):
-    parents = _compute_parent_genres(genre)
-    return "," + ",".join(parents) + "," if parents else None
-
-
-@sa_event.listens_for(Event, "before_insert")
-@sa_event.listens_for(Event, "before_update")
-def _sync_event_parent_genres(mapper, connection, target):
-    target.parent_genres = _format_parent_genres(target.genre)

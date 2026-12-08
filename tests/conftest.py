@@ -111,14 +111,24 @@ def make_venue(app):
 
 @pytest.fixture
 def make_event(app, make_venue):
-    import hashlib
     from datetime import datetime, time, timedelta
 
-    def _event_hash(name, date, doors, genre, acts, ticket_link, price, venue_id):
-        # Same payload as the app's services/events.compute_event_hash — only
-        # needed here because Event.event_hash is NOT NULL.
-        payload = f"{name}{date}{doors}{genre}{acts}{ticket_link}{price}{venue_id}"
-        return hashlib.sha256(payload.encode()).hexdigest()
+    from diytracker_admin.vendor.models import EventGenre, Genre
+
+    def _genres(text):
+        # The app's resolve_genres() in miniature: each comma-separated name
+        # becomes a catalog row (reused when it exists), linked in order.
+        rows = []
+        for name in (part.strip() for part in (text or "").split(",")):
+            if not name:
+                continue
+            genre = Genre.query.filter_by(name=name).first()
+            if genre is None:
+                genre = Genre(name=name)
+                db.session.add(genre)
+                db.session.flush()
+            rows.append(genre)
+        return [EventGenre(genre=g, position=i) for i, g in enumerate(rows)]
 
     def _make(
         name="Test Show",
@@ -130,20 +140,17 @@ def make_event(app, make_venue):
     ):
         if venue is None:
             venue = make_venue()
-        date = datetime.now() + timedelta(days=days_from_now)
-        doors = time(19, 0)
         ev = Event(
             name=name,
-            date=date,
-            doors=doors,
-            genre=genre,
+            date=datetime.now() + timedelta(days=days_from_now),
+            doors=time(19, 0),
             acts=acts,
             ticket_price=kw.pop("ticket_price", "20"),
             ticket_link=kw.pop("ticket_link", ""),
             venue_id=venue.id,
-            event_hash=_event_hash(name, date, doors, genre, acts, "", "20", venue.id),
             **kw,
         )
+        ev.genre_links = _genres(genre)
         db.session.add(ev)
         db.session.commit()
         return ev

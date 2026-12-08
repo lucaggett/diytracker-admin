@@ -15,7 +15,7 @@ from email.message import EmailMessage
 FROM_ADDRESS = "info@diytracker.ch"
 
 
-class MailNotConfigured(RuntimeError):
+class MailNotConfiguredError(RuntimeError):
     """EMAIL_SERVER / EMAIL_USERNAME / EMAIL_PASSWORD are not all set."""
 
 
@@ -32,7 +32,7 @@ def send_mail(to_address, subject, body, reply_to=None):
     """Send one plain-text mail over implicit TLS. Raises on failure."""
     host, username, password = email_settings()
     if not (host and username and password):
-        raise MailNotConfigured(
+        raise MailNotConfiguredError(
             "EMAIL_SERVER, EMAIL_USERNAME and EMAIL_PASSWORD must all be set "
             "to send mail (see .env.example)."
         )

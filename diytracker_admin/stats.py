@@ -7,7 +7,7 @@ from pathlib import Path
 from dateutil.relativedelta import relativedelta
 from sqlalchemy import func
 
-from diytracker_admin.core import fmt_size, require_schema
+from diytracker_admin.core import MIGRATE_HINT, fmt_size, require_schema
 from diytracker_admin.vendor.models import (
     Event,
     ScrapedEvent,
@@ -66,8 +66,7 @@ def leaderboard(timeframe="all"):
     require_schema(
         db,
         (Event,),
-        "Add event.created_at with a one-shot ALTER TABLE (backfilling from "
-        "updated_at), then rerun — the leaderboard needs a real creation time.",
+        MIGRATE_HINT,
     )
     since = _since(timeframe)
     ranked = (

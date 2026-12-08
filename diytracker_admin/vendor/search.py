@@ -32,5 +32,6 @@ def _pattern(term):
 
 def like_patterns(query):
     """Escaped LIKE patterns, one per term of an already-normalised query,
-    for callers that AND them onto their own base query."""
+    for callers that AND them onto their own base query (claim-page search).
+    """
     return [_pattern(term) for term in _terms(query)]

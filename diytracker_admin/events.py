@@ -1,12 +1,15 @@
-"""Event and genre deduplication.
+"""Event deduplication.
 
 List / status / delete used to live here too; they moved out when the tool
 stopped duplicating the web admin, which already edits and deletes events at
 /edit_event/<id> and /delete_event/<id>. What is left is the dedup work the
 web has no equivalent for.
+
+Genre dedup went the same way: genres are rows linked through event_genre
+now, and the web's /genres page merges one genre into another.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from diytracker_admin.cache import bust_cache
 from diytracker_admin.event_dedup import (
@@ -15,11 +18,6 @@ from diytracker_admin.event_dedup import (
     select_survivor,
 )
 from diytracker_admin.vendor.events import upcoming_filter
-from diytracker_admin.genre_dedup import (
-    find_genre_dedup_groups,
-    merge_genre_tokens,
-    pick_canonical,
-)
 from diytracker_admin.vendor.models import Event, db
 
 
@@ -38,16 +36,6 @@ class EventDedupPair:
     a: EventRow
     b: EventRow
     shared: list
-
-
-@dataclass
-class GenreDedupPlan:
-    db_name: str
-    n_events: int
-    # [(variants description, canonical)] for display
-    groups: list = field(default_factory=list)
-    # {wrong spelling: canonical} to apply
-    mapping: dict = field(default_factory=dict)
 
 
 def _row(event):
@@ -87,28 +75,3 @@ def merge_event_pair(id_a, id_b):
     db.session.commit()
     bust_cache()
     return _row(survivor), stats["events_deleted"]
-
-
-def scan_genre_dups():
-    """Plan for normalizing genre spellings that differ only by
-    case/whitespace."""
-    events = Event.query.all()
-    plan = GenreDedupPlan(db_name=db.engine.url.database, n_events=len(events))
-    for _key, spellings in find_genre_dedup_groups(events).items():
-        canonical = pick_canonical(spellings)
-        variants = ", ".join(
-            f"{spelling!r} x{count}" for spelling, count in spellings.items()
-        )
-        plan.groups.append((variants, canonical))
-        for spelling in spellings:
-            if spelling != canonical:
-                plan.mapping[spelling] = canonical
-    return plan
-
-
-def apply_genre_merge(mapping):
-    """Apply a scan_genre_dups() mapping; returns the changed-event count."""
-    changed = merge_genre_tokens(Event.query.all(), mapping)
-    db.session.commit()
-    bust_cache()
-    return changed

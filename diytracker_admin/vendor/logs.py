@@ -83,19 +83,24 @@ def _is_admin_request(line: str) -> bool:
     return path == "/admin" or path.startswith("/admin/")
 
 
-def _iter_filtered_lines(files: list[Path], valid_dates: set[str] | None):
+def _iter_log_lines(files: list[Path], valid_dates: set[str] | None):
+    """Log lines inside the date window, admin requests included."""
     for path in files:
         try:
             opener = (
-                gzip.open(path, "rt", errors="replace")
+                gzip.open(path, "rt", errors="replace")  # noqa: SIM115 - closed by the `with` on the next line
                 if path.suffix == ".gz"
-                else open(path, errors="replace")
+                else path.open(errors="replace")
             )
             with opener as f:
                 for line in f:
-                    if _is_admin_request(line):
-                        continue
                     if valid_dates is None or _extract_log_date(line) in valid_dates:
                         yield line
-        except OSError:
+        except OSError:  # noqa: PERF203 - one unreadable log mustn't stop the rest
             continue
+
+
+def _iter_filtered_lines(files: list[Path], valid_dates: set[str] | None):
+    for line in _iter_log_lines(files, valid_dates):
+        if not _is_admin_request(line):
+            yield line

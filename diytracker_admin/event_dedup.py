@@ -13,7 +13,16 @@ from diytracker_admin.vendor.venue import normalize_name
 # always interactive, since name overlap alone doesn't prove duplication.
 MIN_SHARED_WORDS = 3
 
-_FILLED_FIELDS = ("ticket_link", "genre", "acts", "description", "source_url", "flyer")
+# genre_links is the event's genre list (event_genre rows): it counts as
+# filled when the event has at least one genre.
+_FILLED_FIELDS = (
+    "ticket_link",
+    "genre_links",
+    "acts",
+    "description",
+    "source_url",
+    "flyer",
+)
 
 
 def _name_words(name):
@@ -58,7 +67,8 @@ def select_survivor(group):
 def merge_events(survivor, losers):
     """Fold `losers` into `survivor`: repoint any scrape-queue approval links,
     drop the losers' per-day view rows (their counts can't be folded into the
-    survivor's without double-counting shared days), then delete the losers.
+    survivor's without double-counting shared days), then delete the losers —
+    their event_genre links go with them (delete-orphan cascade).
     Flushes but does not commit. Returns a stats dict describing what happened."""
     loser_ids = [loser.id for loser in losers]
 
