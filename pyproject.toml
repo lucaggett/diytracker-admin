@@ -2,7 +2,7 @@
 name = "diytracker-admin"
 version = "0.1.0"
 description = "Terminal admin tool for a deployed diytracker instance"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     # The app's models are vendored (see diytracker_admin/vendor/), and they
     # are Flask-SQLAlchemy models — so Flask is here to bind a session, not to

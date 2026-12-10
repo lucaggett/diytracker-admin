@@ -1,7 +1,7 @@
 import secrets
 import sqlite3
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import MetaData
@@ -37,7 +37,7 @@ def utcnow():
     compared against datetime.now() — comparing them to this would treat every
     event as ending an hour or two late.
     """
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 @sa_event.listens_for(Engine, "connect")
@@ -113,6 +113,20 @@ class Event(db.Model):
 
         return parents_of(self.genres)
 
+    # The event's tags ("all ages", "benefit"), in the order they were given.
+    # Set them with tags.set_event_tags(); read them through `tags`.
+    tag_links = db.relationship(
+        "EventTag",
+        order_by="EventTag.position",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+        back_populates="event",
+    )
+
+    @property
+    def tags(self):
+        return [link.tag for link in self.tag_links]
+
     def __repr__(self):
         return f"<Event {self.id}: {self.name} @ {self.date} added by {self.submitter}>"
 
@@ -136,6 +150,60 @@ class EventGenre(db.Model):
     position = db.Column(db.Integer, nullable=False)
     event = db.relationship("Event", back_populates="genre_links")
     genre = db.relationship("Genre", lazy="joined")
+
+
+class Tag(db.Model):
+    """A free-form event tag, next to the genres: "all ages", "benefit",
+    "free entry". Anyone logged in can create one by typing it into the event
+    form; the creator (if unused) or an admin can delete it, and admins
+    rename and merge them on /genres. Names never contain , or ; (they are
+    the separators wherever tags are written as text).
+    """
+
+    id = db.Column(db.Integer, primary_key=True)
+    __table_args__ = (db.Index("ux_tag_name", "name", unique=True),)
+
+    name = db.Column(db.String(50), nullable=False)
+    added_by_id = db.Column(db.Integer, db.ForeignKey("submitter.id"), nullable=True)
+    added_by = db.relationship("Submitter", backref=db.backref("tags_added", lazy=True))
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    def __repr__(self):
+        return f"<Tag {self.id}: {self.name}>"
+
+
+class TagAlias(db.Model):
+    """A tag name that was merged into another tag; see GenreAlias. key is
+    the old name casefolded, as tags are matched.
+    """
+
+    __tablename__ = "tag_alias"
+
+    key = db.Column(db.String(50), primary_key=True)
+    tag_id = db.Column(
+        db.Integer, db.ForeignKey("tag.id", ondelete="CASCADE"), nullable=False
+    )
+    tag = db.relationship("Tag")
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+
+class EventTag(db.Model):
+    """One tag of one event. Deleting either side deletes the link."""
+
+    __tablename__ = "event_tag"
+
+    event_id = db.Column(
+        db.Integer, db.ForeignKey("event.id", ondelete="CASCADE"), primary_key=True
+    )
+    tag_id = db.Column(
+        db.Integer,
+        db.ForeignKey("tag.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
+    position = db.Column(db.Integer, nullable=False)
+    event = db.relationship("Event", back_populates="tag_links")
+    tag = db.relationship("Tag", lazy="joined")
 
 
 class Venue(db.Model):
@@ -229,6 +297,14 @@ class Submitter(db.Model):
     password_hash = db.Column(db.String(256), nullable=True)
     is_admin = db.Column(db.Boolean, nullable=False, default=False)
     is_promoter = db.Column(db.Boolean, nullable=False, default=False)
+    # May publish events (/submit) and add genres/tags. Off for new accounts:
+    # an account made only so a band can edit its page must not be able to
+    # put events on the live calendar. Admins and promoters pass regardless
+    # (see may_submit). Accounts are created in the diytracker-admin tool,
+    # which sets this for real submitters.
+    can_submit = db.Column(
+        db.Boolean, nullable=False, default=False, server_default=db.text("0")
+    )
     invite_token = db.Column(db.String(64), nullable=True)
     invite_token_expiry = db.Column(db.DateTime, nullable=True)
     # Opt-out email when an admin edits an event carrying one of the user's
@@ -247,6 +323,10 @@ class Submitter(db.Model):
     def __init__(self, email, submission_code=None):
         self.email = email
         self.submission_code = submission_code or str(uuid.uuid4())
+
+    @property
+    def may_submit(self):
+        return self.can_submit or self.is_admin or self.is_promoter
 
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)
@@ -352,6 +432,23 @@ class Genre(db.Model):
         return f"<Genre {self.id}: {self.name}>"
 
 
+class GenreAlias(db.Model):
+    """A spelling that was merged into a genre on /genres. Without it the
+    next scrape or submission still spelling it the old way missed the
+    catalog and re-created the merged-away genre. key is loose_key() of the
+    old name; a catalog row with the same key always wins over an alias.
+    """
+
+    __tablename__ = "genre_alias"
+
+    key = db.Column(db.String(100), primary_key=True)
+    genre_id = db.Column(
+        db.Integer, db.ForeignKey("genre.id", ondelete="CASCADE"), nullable=False
+    )
+    genre = db.relationship("Genre")
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+
 class ParentGenre(db.Model):
     """A top-level genre: a calendar filter tag and a /genre/<slug>/ landing
     page. Admin-managed (add, rename, delete, reorder). "Other" is not a row:
@@ -366,6 +463,148 @@ class ParentGenre(db.Model):
 
     def __repr__(self):
         return f"<ParentGenre {self.id}: {self.name}>"
+
+
+class Act(db.Model):
+    """The stored origin of a band from the line-ups, keyed by its slug.
+
+    Acts themselves aren't rows: services/acts.py parses them out of
+    Event.acts at read time. A row records a decision about one: whether it
+    is local (Switzerland, Liechtenstein, border region) and so gets a
+    /bands/<slug>/ page, plus the display spelling. source says who decided:
+    "tag" (the line-up said "(CH)"), "research" (the imported list) or
+    "admin"; a weaker source never overwrites a stronger one.
+    """
+
+    id = db.Column(db.Integer, primary_key=True)
+    slug = db.Column(db.String(120), nullable=False)
+    name = db.Column(db.String(120), nullable=False)
+    origin = db.Column(
+        db.String(10), nullable=False, default="unknown"
+    )  # see acts.ORIGINS
+    place = db.Column(db.String(100), nullable=True)
+    source = db.Column(db.String(10), nullable=False)
+    evidence = db.Column(db.String(300), nullable=True)
+    # Set when this slug is another spelling of a band ("The Goodbye Jonnys"
+    # → "the-goodbye-johnnys"): its shows count for that band, and its URL
+    # redirects there. origin is then ignored.
+    alias_of = db.Column(db.String(120), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (db.Index("ux_act_slug", "slug", unique=True),)
+
+    def __repr__(self):
+        return f"<Act {self.slug}: {self.origin} ({self.source})>"
+
+
+class BandMember(db.Model):
+    """An account allowed to edit one band's page. Granted by an admin on
+    /admin/bands; an account can hold several bands and a band several
+    accounts. Admins can edit every band without a row here.
+    """
+
+    id = db.Column(db.Integer, primary_key=True)
+    act_id = db.Column(
+        db.Integer, db.ForeignKey("act.id", ondelete="CASCADE"), nullable=False
+    )
+    submitter_id = db.Column(
+        db.Integer, db.ForeignKey("submitter.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)  # UTC
+
+    act = db.relationship("Act")
+    submitter = db.relationship(
+        "Submitter",
+        backref=db.backref("band_memberships", lazy=True, passive_deletes=True),
+    )
+
+    __table_args__ = (
+        db.Index("ux_band_member_act_submitter", "act_id", "submitter_id", unique=True),
+    )
+
+
+class BandProfile(db.Model):
+    """What a band wrote about itself for its /bands/<slug>/ page: bio,
+    images, theme, and which optional sections show. The shows, flyers and
+    venues on the page still come from the line-ups.
+
+    theme is JSON, validated against services/bands.THEME_FIELDS on every
+    write and again on read, so a bad value can never reach a <style>.
+    """
+
+    id = db.Column(db.Integer, primary_key=True)
+    act_id = db.Column(
+        db.Integer, db.ForeignKey("act.id", ondelete="CASCADE"), nullable=False
+    )
+    bio = db.Column(db.Text, nullable=True)
+    logo = db.Column(db.String(200), nullable=True)  # same convention as Event.flyer
+    header_image = db.Column(db.String(200), nullable=True)
+    theme = db.Column(db.Text, nullable=True)
+    show_flyer_wall = db.Column(
+        db.Boolean, nullable=False, default=True, server_default=db.text("1")
+    )
+    show_calendar_feed = db.Column(
+        db.Boolean, nullable=False, default=True, server_default=db.text("1")
+    )
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+    act = db.relationship("Act")
+    blocks = db.relationship(
+        "BandBlock",
+        order_by="BandBlock.position",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy=True,
+    )
+
+    __table_args__ = (db.Index("ux_band_profile_act_id", "act_id", unique=True),)
+
+
+class BandBlock(db.Model):
+    """One entry in a band page's link list, in display order: a link
+    button, a section heading, a divider, or a click-to-load player embed.
+    url is SafeLink-checked for links; for embeds it is the player URL
+    services/bands.embed_src() derived from what the band pasted.
+    """
+
+    id = db.Column(db.Integer, primary_key=True)
+    profile_id = db.Column(
+        db.Integer,
+        db.ForeignKey("band_profile.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    position = db.Column(db.Integer, nullable=False)
+    kind = db.Column(db.String(10), nullable=False)  # see bands.BLOCK_KINDS
+    label = db.Column(db.String(120), nullable=True)
+    url = db.Column(db.String(500), nullable=True)
+
+    __table_args__ = (
+        db.Index("ix_band_block_profile_position", "profile_id", "position"),
+    )
+
+
+class UrlRedirect(db.Model):
+    """A venue or event page that no longer exists and the one that replaced
+    it: a merged-away venue points at the venue it was merged into, a deleted
+    duplicate event at the event that stayed. The page routes 301 old IDs here
+    so the old URL's ranking and links carry over. old_id/new_id are not
+    foreign keys: the old row is gone by design. Written via
+    services/redirects.py, which keeps chains collapsed (A→B, B→C becomes
+    A→C, B→C).
+    """
+
+    id = db.Column(db.Integer, primary_key=True)
+    kind = db.Column(db.String(10), nullable=False)  # "venue" | "event"
+    old_id = db.Column(db.Integer, nullable=False)
+    new_id = db.Column(db.Integer, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)  # UTC
+
+    __table_args__ = (
+        db.Index("ux_url_redirect_kind_old_id", "kind", "old_id", unique=True),
+    )
+
+    def __repr__(self):
+        return f"<UrlRedirect {self.kind} {self.old_id} -> {self.new_id}>"
 
 
 class GenreSlugRedirect(db.Model):

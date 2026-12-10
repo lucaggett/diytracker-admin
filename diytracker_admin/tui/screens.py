@@ -103,6 +103,7 @@ class UsersScreen(SearchMixin, AdminScreen):
         Binding("i", "invite", "Re-invite"),
         Binding("m", "toggle_admin", "Admin"),
         Binding("o", "toggle_promoter", "Promoter"),
+        Binding("s", "toggle_submit", "Submit"),
         Binding("d", "delete", "Delete"),
         Binding("r", "refresh", "Refresh"),
     ]
@@ -114,7 +115,7 @@ class UsersScreen(SearchMixin, AdminScreen):
 
     def on_mount(self):
         table = self.query_one(DataTable)
-        table.add_columns("ADMIN", "PROMO", "PW", "EMAIL")
+        table.add_columns("ADMIN", "PROMO", "SUBMIT", "PW", "EMAIL")
         self.action_refresh()
 
     def _selected_email(self):
@@ -134,6 +135,7 @@ class UsersScreen(SearchMixin, AdminScreen):
             table.add_row(
                 "admin" if row.is_admin else "",
                 "promo" if row.is_promoter else "",
+                "yes" if row.can_submit else "band",
                 "set" if row.has_password else "NO PW",
                 row.email,
                 key=row.email,
@@ -169,6 +171,15 @@ class UsersScreen(SearchMixin, AdminScreen):
         )
         if not email:
             return
+        # Yes is the usual case; No makes an account that can only edit the
+        # band pages granted to it on /admin/bands.
+        can_submit = await self.app.push_screen_wait(
+            ConfirmModal(
+                f"Can {email} submit events?\n"
+                "No = band-only account: edits its band page, nothing else.",
+                yes_label="Can submit",
+            )
+        )
         picked = await self._pick_language(
             f"Invite language for {email}", with_link_option=True
         )
@@ -176,7 +187,7 @@ class UsersScreen(SearchMixin, AdminScreen):
             return
         lang, no_email = picked
         try:
-            token = await self.run_db(users.add_user, email)
+            token = await self.run_db(users.add_user, email, bool(can_submit))
             self.notify(f"Created user {email}.")
             await self._deliver_invite(email, token, lang, no_email)
         except (AdminError, Exception) as exc:
@@ -238,6 +249,10 @@ class UsersScreen(SearchMixin, AdminScreen):
     @work
     async def action_toggle_promoter(self):
         await self._toggle("is_promoter", "Promoter")
+
+    @work
+    async def action_toggle_submit(self):
+        await self._toggle("can_submit", "Submitting")
 
     @work
     async def action_delete(self):
