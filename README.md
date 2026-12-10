@@ -45,10 +45,18 @@ There is no signup on the site, so this is the only way to create an account:
 ```bash
 uv run python db_admin_cli.py user add alice@example.com        # creates + emails an invite (--no-email to print the link)
 uv run python db_admin_cli.py user passwd alice@example.com     # prompts for a password
+uv run python db_admin_cli.py user add band@example.com --band-only   # can only edit the band pages granted on /admin/bands
 uv run python db_admin_cli.py user admin alice@example.com --grant   # or --revoke
+uv run python db_admin_cli.py user submit band@example.com --revoke  # make an existing account band-only (or --grant)
 uv run python db_admin_cli.py user invite alice@example.com     # resend the invite email
 uv run python db_admin_cli.py user delete alice@example.com     # --yes to skip confirmation
 ```
+
+New users can submit events unless created with `--band-only` (the TUI asks).
+A band-only account can log in and edit the band pages an admin grants it on
+the site's `/admin/bands`, but can't put events on the calendar or add genres
+and tags. Admins and promoters can always submit. In `user list` the SUBMIT
+column says `yes` or `band`.
 
 Invites go out in Schwiizerdütsch by default; `--lang gsw|en|fr` picks the
 language per invite (the TUI asks).

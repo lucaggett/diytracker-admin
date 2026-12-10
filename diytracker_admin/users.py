@@ -12,6 +12,7 @@ class UserRow:
     email: str
     is_admin: bool
     is_promoter: bool
+    can_submit: bool
     has_password: bool
 
 
@@ -20,6 +21,7 @@ def _row(user):
         email=user.email,
         is_admin=user.is_admin,
         is_promoter=user.is_promoter,
+        can_submit=user.can_submit,
         has_password=bool(user.password_hash),
     )
 
@@ -39,11 +41,18 @@ def list_users(search=None):
     return [_row(u) for u in query.order_by(Submitter.email).all()]
 
 
-def add_user(email):
-    """Create the user and return their invite token (email not sent here)."""
+def add_user(email, can_submit=True):
+    """Create the user and return their invite token (email not sent here).
+
+    *can_submit* False makes a band-only account: it can log in and edit the
+    band pages granted to it on the web admin's /admin/bands, but can't put
+    events on the calendar or add genres and tags. The column defaults to
+    False in the database, so it is always set explicitly here.
+    """
     if Submitter.query.filter_by(email=email).first():
         raise AdminError(f"A user with email {email!r} already exists.")
     user = Submitter(email=email)
+    user.can_submit = can_submit
     token = user.generate_invite_token()
     db.session.add(user)
     db.session.commit()
@@ -59,8 +68,8 @@ def set_password(email, password):
 
 
 def set_flag(email, flag, value):
-    """Toggle an access flag; flag is 'is_admin' or 'is_promoter'."""
-    if flag not in ("is_admin", "is_promoter"):
+    """Toggle an access flag: 'is_admin', 'is_promoter' or 'can_submit'."""
+    if flag not in ("is_admin", "is_promoter", "can_submit"):
         raise AdminError(f"Unknown user flag {flag!r}.")
     user = _get_user(email)
     setattr(user, flag, value)

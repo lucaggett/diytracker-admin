@@ -103,13 +103,18 @@ def cmd_user_list(args):
         print("No users.")
         return 0
     print()
-    print(f"  {'':>3}  {'ADMIN':<6}  {'PROMO':<6}  {'PW':<6}  email")
-    print(f"  {'-' * 50}")
+    print(f"  {'':>3}  {'ADMIN':<6}  {'PROMO':<6}  {'SUBMIT':<6}  {'PW':<6}  email")
+    print(f"  {'-' * 58}")
     for i, row in enumerate(rows, 1):
         admin_flag = "admin" if row.is_admin else ""
         promo_flag = "promo" if row.is_promoter else ""
+        # Admins and promoters may submit regardless of the flag.
+        submit_flag = "yes" if row.can_submit else "band"
         pw_flag = "set" if row.has_password else "NO PW"
-        print(f"  {i:>3}  {admin_flag:<6}  {promo_flag:<6}  {pw_flag:<6}  {row.email}")
+        print(
+            f"  {i:>3}  {admin_flag:<6}  {promo_flag:<6}  {submit_flag:<6}  "
+            f"{pw_flag:<6}  {row.email}"
+        )
     print()
     return 0
 
@@ -127,8 +132,9 @@ def cmd_user_add(args):
 
     app = _with_context()
     with app.app_context():
-        token = users.add_user(args.email)
-    print(f"{green('Created')} user {args.email}.")
+        token = users.add_user(args.email, can_submit=not args.band_only)
+    kind = "band-only user" if args.band_only else "user"
+    print(f"{green('Created')} {kind} {args.email}.")
     _deliver_invite(args.email, token, args.lang, args.no_email)
     return 0
 
@@ -163,6 +169,17 @@ def cmd_user_promoter(args):
         users.set_flag(args.email, "is_promoter", args.grant)
     status = "granted" if args.grant else "revoked"
     print(f"{green('Promoter ' + status)} for {args.email}.")
+    return 0
+
+
+def cmd_user_submit(args):
+    from diytracker_admin import users
+
+    app = _with_context()
+    with app.app_context():
+        users.set_flag(args.email, "can_submit", args.grant)
+    status = "granted" if args.grant else "revoked"
+    print(f"{green('Submitting ' + status)} for {args.email}.")
     return 0
 
 
@@ -267,6 +284,12 @@ def build_parser():
         default=DEFAULT_INVITE_LANG,
         help=f"Invite email language (default: {DEFAULT_INVITE_LANG})",
     )
+    sp.add_argument(
+        "--band-only",
+        action="store_true",
+        help="Can edit the band pages granted on /admin/bands, but not submit "
+        "events or add genres/tags",
+    )
     sp.set_defaults(func=cmd_user_add)
 
     sp = usub.add_parser("passwd", help="Set a user's password")
@@ -293,6 +316,22 @@ def build_parser():
         "--revoke", dest="grant", action="store_false", help="Revoke promoter"
     )
     sp.set_defaults(func=cmd_user_promoter)
+
+    sp = usub.add_parser(
+        "submit", help="Grant or revoke a user's right to submit events"
+    )
+    sp.add_argument("email")
+    group = sp.add_mutually_exclusive_group(required=True)
+    group.add_argument(
+        "--grant", dest="grant", action="store_true", help="Allow submitting"
+    )
+    group.add_argument(
+        "--revoke",
+        dest="grant",
+        action="store_false",
+        help="Make it a band-only account",
+    )
+    sp.set_defaults(func=cmd_user_submit)
 
     sp = usub.add_parser("invite", help="Resend an invite email to a user")
     sp.add_argument("email")

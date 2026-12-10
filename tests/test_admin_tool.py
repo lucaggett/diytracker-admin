@@ -55,6 +55,19 @@ class TestUsers:
         assert user.invite_token == token
         assert user.invite_token_expiry is not None
 
+    def test_new_user_can_submit_unless_band_only(self, app):
+        """The app's can_submit column defaults to off (a band-only account);
+        the tool creates submitters unless asked for a band-only account."""
+        users.add_user("sub@example.com")
+        users.add_user("band@example.com", can_submit=False)
+        rows = {r.email: r.can_submit for r in users.list_users()}
+        assert rows == {"band@example.com": False, "sub@example.com": True}
+
+    def test_can_submit_toggles(self, app, make_user):
+        make_user(email="u@example.com")
+        assert not users.set_flag("u@example.com", "can_submit", False).can_submit
+        assert users.set_flag("u@example.com", "can_submit", True).can_submit
+
     def test_add_duplicate_raises(self, app, make_user):
         make_user(email="dupe@example.com")
         with pytest.raises(AdminError):
@@ -177,6 +190,9 @@ class TestCliContract:
             ["user", "list"],
             ["user", "add", "x@y.z", "--lang", "fr", "--no-email"],
             ["user", "add", "x@y.z"],
+            ["user", "add", "x@y.z", "--band-only"],
+            ["user", "submit", "x@y.z", "--grant"],
+            ["user", "submit", "x@y.z", "--revoke"],
             ["user", "passwd", "x@y.z", "--password", "pw"],
             ["user", "admin", "x@y.z", "--grant"],
             ["user", "promoter", "x@y.z", "--revoke"],
